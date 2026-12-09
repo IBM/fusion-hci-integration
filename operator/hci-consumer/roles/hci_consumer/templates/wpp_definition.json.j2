@@ -1,3 +1,4 @@
+{% set _gwr = provider.gateway.resources | default({}) %}
 {
   "apiVersion": "hci-integration.openshift.io/v1alpha1",
   "kind": "WorkerPoolProvisioning",
@@ -30,7 +31,19 @@
       "gateway": {
         "ip": "{{ provider.gateway.ip }}",
         "prefixLength": {{ provider.gateway.prefix_length | int }},
-        "defaultRouter": "{{ provider.gateway.default_router }}"
+        "defaultRouter": "{{ provider.gateway.default_router }}",
+        "resources": {
+          "accessMode": "{{ _gwr.access_mode | default(_gwr.accessMode | default('ReadWriteMany')) }}"
+          {% if _gwr.cpu is defined %}
+          ,"cpu": {{ _gwr.cpu | int }}
+          {% endif %}
+          {% if _gwr.memory is defined %}
+          ,"memory": "{{ _gwr.memory }}"
+          {% endif %}
+          {% if _gwr.storage is defined %}
+          ,"storage": "{{ _gwr.storage }}"
+          {% endif %}
+        }
       },
       "network": {
         "machineConfigPool": "{{ consumer.machine_config_pool }}",

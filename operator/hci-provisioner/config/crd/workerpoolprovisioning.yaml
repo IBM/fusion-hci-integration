@@ -173,6 +173,16 @@ spec:
                             storage:
                               type: string
                               default: "30Gi"
+                            accessMode:
+                              type: string
+                              enum:
+                                - ReadWriteMany
+                                - ReadWriteOnce
+                              default: ReadWriteMany
+                              description: >-
+                                Access mode of the gateway VM root disk. Copied from
+                                WorkerPool.spec.provider.gateway.resources.accessMode.
+                                ReadWriteMany makes the VM live-migratable.
 
                     network:
                       type: object

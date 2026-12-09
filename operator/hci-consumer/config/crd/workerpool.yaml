@@ -176,6 +176,20 @@ spec:
                             storage:
                               type: string
                               default: "30Gi"
+                            accessMode:
+                              type: string
+                              enum:
+                                - ReadWriteMany
+                                - ReadWriteOnce
+                              default: ReadWriteMany
+                              description: >-
+                                Access mode of the gateway VM root disk.
+                                ReadWriteMany (default) creates a live-migratable
+                                VM (evictionStrategy LiveMigrate) and requires the
+                                storage class to offer RWX Block volumes.
+                                ReadWriteOnce opts out of live migration.
+                                Only applied when the gateway is created; an
+                                existing disk is not changed.
 
                     networking:
                       type: object
@@ -327,6 +341,21 @@ spec:
                             storage:
                               type: string
                               default: "50Gi"
+                            accessMode:
+                              type: string
+                              enum:
+                                - ReadWriteMany
+                                - ReadWriteOnce
+                              default: ReadWriteMany
+                              description: >-
+                                Access mode of each worker VM root disk.
+                                ReadWriteMany (default) creates live-migratable
+                                VMs (evictionStrategy LiveMigrate) so they can move
+                                when their HCI node is evicted, and requires the
+                                storage class to offer RWX Block volumes.
+                                ReadWriteOnce opts out of live migration.
+                                Only applies to VMs created after the change;
+                                existing worker disks are not modified.
 
             status:
               type: object

@@ -31,11 +31,13 @@ spec:
       ip: "172.16.1.100"
       prefixLength: 16                   # /16 defines the eth1 network for NAT rules
       defaultRouter: "172.16.0.1"
-      # resources are optional — operator defaults: 2 vCPU, 4Gi RAM, 30Gi disk
+      # resources are optional — operator defaults: 2 vCPU, 4Gi RAM, 30Gi disk,
+      # ReadWriteMany disk (live-migratable VM)
       # resources:
       #   cpu: 2
       #   memory: "4Gi"
       #   storage: "30Gi"
+      #   accessMode: ReadWriteMany        # ReadWriteOnce opts out of live migration
 
     networking:
       macPrefix: "52:54:00"              # unique per consumer namespace on this provider
@@ -58,8 +60,10 @@ spec:
     workers:
       count: 3                           # ← adjust this to scale up or down
       namePrefix: worker-x86
-      # resources are optional — operator defaults: 4 vCPU, 8Gi RAM, 50Gi disk
+      # resources are optional — operator defaults: 4 vCPU, 8Gi RAM, 50Gi disk,
+      # ReadWriteMany disk (live-migratable VMs)
       # resources:
       #   cpu: 4
       #   memory: "8Gi"
       #   storage: "50Gi"
+      #   accessMode: ReadWriteMany        # ReadWriteOnce opts out of live migration

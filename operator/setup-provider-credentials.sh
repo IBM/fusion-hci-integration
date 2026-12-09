@@ -171,6 +171,10 @@ if "${DELETE_MODE}"; then
 
   if "${DO_CONSUMER}"; then
     echo "Deleting consumer RBAC and Secret..."
+    oc --context "${HCI_CLUSTER_CONTEXT}" delete clusterrolebinding "${CONSUMER_SA}-cluster" \
+      --ignore-not-found
+    oc --context "${HCI_CLUSTER_CONTEXT}" delete clusterrole "${CONSUMER_SA}-cluster" \
+      --ignore-not-found
     oc --context "${HCI_CLUSTER_CONTEXT}" delete rolebinding "${CONSUMER_SA}" \
       -n "${HCI_NAMESPACE}" --ignore-not-found
     oc --context "${HCI_CLUSTER_CONTEXT}" delete role "${CONSUMER_SA}" \
@@ -263,6 +267,28 @@ EOF
     --dry-run=client -o yaml \
   | oc --context "${HCI_CLUSTER_CONTEXT}" apply -f -
   echo -e "${GREEN}✓ Role and RoleBinding ready${NC}"
+
+  echo "[2b/3] ClusterRole + ClusterRoleBinding (StorageProfile pre-check)..."
+  oc --context "${HCI_CLUSTER_CONTEXT}" apply -f - <<EOF
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ${CONSUMER_SA}-cluster
+  annotations:
+    description: >-
+      Cluster-scoped read permissions for the hci-consumer operator SA on HCI.
+      Allows the ReadWriteMany pre-check of the worker StorageProfile.
+rules:
+  - apiGroups: ["cdi.kubevirt.io"]
+    resources: ["storageprofiles"]
+    verbs: ["get", "list", "watch"]
+EOF
+  oc --context "${HCI_CLUSTER_CONTEXT}" create clusterrolebinding "${CONSUMER_SA}-cluster" \
+    --clusterrole="${CONSUMER_SA}-cluster" \
+    --serviceaccount="${HCI_NAMESPACE}:${CONSUMER_SA}" \
+    --dry-run=client -o yaml \
+  | oc --context "${HCI_CLUSTER_CONTEXT}" apply -f -
+  echo -e "${GREEN}✓ ClusterRole and ClusterRoleBinding ready${NC}"
 
   echo "[3/3] Token + Secret..."
   CONSUMER_TOKEN="$(oc --context "${HCI_CLUSTER_CONTEXT}" create token "${CONSUMER_SA}" \
@@ -357,7 +383,7 @@ EOF
   | oc --context "${HCI_CLUSTER_CONTEXT}" apply -f -
   echo -e "${GREEN}✓ Role and RoleBinding ready${NC}"
 
-  echo "[2b/3] ClusterRole + ClusterRoleBinding (ClusterUserDefinedNetwork pre-flight check)..."
+  echo "[2b/3] ClusterRole + ClusterRoleBinding (ClusterUserDefinedNetwork + StorageProfile pre-flight checks)..."
   oc --context "${HCI_CLUSTER_CONTEXT}" apply -f - <<EOF
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -366,10 +392,14 @@ metadata:
   annotations:
     description: >-
       Cluster-scoped read permissions for the hci-provisioner operator SA on HCI.
-      Allows BS-03 pre-flight check of ClusterUserDefinedNetwork.
+      Allows BS-03 pre-flight check of ClusterUserDefinedNetwork and the
+      ReadWriteMany pre-check of the gateway StorageProfile.
 rules:
   - apiGroups: ["k8s.ovn.org"]
     resources: ["clusteruserdefinednetworks"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["cdi.kubevirt.io"]
+    resources: ["storageprofiles"]
     verbs: ["get", "list", "watch"]
 EOF
   oc --context "${HCI_CLUSTER_CONTEXT}" create clusterrolebinding "${PROVISIONER_SA}-cluster" \

@@ -100,6 +100,7 @@ extravars = {
                 'cpu':                   gwr.get('cpu', 2),
                 'memory':                gwr.get('memory', '4Gi'),
                 'storage':               gwr.get('storage', '30Gi'),
+                'access_mode':           gwr.get('accessMode', 'ReadWriteMany'),
                 'storage_class':         gwr.get('storageClass', 'ocs-storagecluster-ceph-rbd-virtualization'),
                 'data_source_name':      gwr.get('dataSourceName', 'centos-stream9'),
                 'data_source_namespace': gwr.get('dataSourceNamespace', 'openshift-virtualization-os-images'),

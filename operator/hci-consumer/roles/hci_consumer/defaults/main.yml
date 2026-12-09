@@ -39,6 +39,7 @@ provider:
       cpu: 2
       memory: "4Gi"
       storage: "30Gi"
+      access_mode: "ReadWriteMany"
       storage_class: "ocs-storagecluster-ceph-rbd-virtualization"
       data_source_name: "centos-stream9"
       data_source_namespace: "openshift-virtualization-os-images"
@@ -60,6 +61,7 @@ consumer:
       cpu: 4
       memory: "8Gi"
       storage: "50Gi"
+      access_mode: "ReadWriteMany"
 
 # Gateway HTTP root — must match gateway_http_root in hci-provisioner defaults.
 # Used by BS-06b to write desired-version.txt via SSH.
