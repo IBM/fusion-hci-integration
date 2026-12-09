@@ -210,6 +210,8 @@ complementary, non-overlapping responsibilities.
 | `networking.internal_subnet` | CR spec | Worker/gateway internal CIDR |
 | `gateway.external_ip` | CR spec | Gateway external IP |
 | `gateway.resources.{cpu,memory,storage}` | CR spec / defaults | Gateway VM sizing |
+| `gateway.resources.accessMode` | CR spec / `ReadWriteMany` | Gateway disk access mode; RWX makes the VM live-migratable |
 | `workers.name_prefix` | CR spec | VM name prefix (`worker-x86`) |
 | `workers.count` | CR spec | Desired number of VMs |
 | `workers.resources.{cpu,memory,storage}` | CR spec / defaults | Per-VM resource requests |
+| `workers.resources.accessMode` | CR spec / `ReadWriteMany` | Worker disk access mode; RWX makes the VMs live-migratable |

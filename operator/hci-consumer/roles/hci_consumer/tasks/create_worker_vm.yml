@@ -32,6 +32,10 @@
       cpu:     "{{ (consumer['workers'].get('resources') or {}).get('cpu',     4) | int }}"
       memory:  "{{ (consumer['workers'].get('resources') or {}).get('memory', '8Gi') }}"
       storage: "{{ (consumer['workers'].get('resources') or {}).get('storage', '50Gi') }}"
+      # ReadWriteMany (default) → live-migratable VM; ReadWriteOnce → opt-out.
+      # Accept both key spellings: the runner's snake_case and the CR's camelCase.
+      access_mode: "{{ (consumer['workers'].get('resources') or {}).get('access_mode', (consumer['workers'].get('resources') or {}).get('accessMode', 'ReadWriteMany')) }}"
+      storage_class: "ocs-storagecluster-ceph-rbd-virtualization"
 
 - name: "LO-03 | Derive per-VM values for {{ vm_name }}"
   ansible.builtin.set_fact:
@@ -46,9 +50,90 @@
     # and the | format filter instead.
     vm_mac: "{{ provider.networking.mac_prefix }}:00:00:{{ '%02x' | format(16 + vm_index_str | int - 1) }}"
 
+# ── Effective access mode ─────────────────────────────────────────────────────
+# A DataVolume spec is immutable once created (CDI rejects changes). If the
+# DataVolume already exists (e.g. VM deleted by hand, DV left behind, or a pool
+# created before RWX became the default), its access mode wins over the
+# requested one: re-applying a different mode would fail, and LiveMigrate on a
+# non-RWX disk would block node eviction. Only a new DataVolume gets the
+# requested mode.
+
+- name: "LO-03 | Look up existing DataVolume {{ vm_dv_name }}"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ hci_kubeconfig_file.path }}"
+    api_version: cdi.kubevirt.io/v1beta1
+    kind: DataVolume
+    name: "{{ vm_dv_name }}"
+    namespace: "{{ provider.namespace }}"
+  register: _worker_dv_existing
+
+- name: "LO-03 | Derive effective access mode for {{ vm_name }}"
+  ansible.builtin.set_fact:
+    _worker_dv_exists: "{{ _worker_dv_existing.resources | length > 0 }}"
+    _worker_use_rwx: >-
+      {{
+        'ReadWriteMany' in (_worker_dv_existing.resources | first).spec.pvc.accessModes
+        if _worker_dv_existing.resources | length > 0
+        else _worker_res.access_mode == 'ReadWriteMany'
+      }}
+
+# ── StorageProfile pre-check (RWX, new DataVolume only) ──────────────────────
+# Fail early with a clear message instead of a DataVolume stuck Pending because
+# the storage class cannot provide RWX Block volumes. StorageProfile is
+# cluster-scoped; the consumer SA needs the ClusterRole created by
+# operator/setup-provider-credentials.sh.
+
+- name: "LO-03 | Read StorageProfile {{ _worker_res.storage_class }}"
+  when:
+    - not (_worker_dv_exists | bool)
+    - _worker_use_rwx | bool
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ hci_kubeconfig_file.path }}"
+    api_version: cdi.kubevirt.io/v1beta1
+    kind: StorageProfile
+    name: "{{ _worker_res.storage_class }}"
+  register: _worker_sp
+  ignore_errors: true
+
+- name: "LO-03 | Derive RWX Block support of {{ _worker_res.storage_class }}"
+  when:
+    - not (_worker_dv_exists | bool)
+    - _worker_use_rwx | bool
+  ansible.builtin.set_fact:
+    _worker_sp_block_modes: >-
+      {{
+        ((_worker_sp.resources | default([]) | first | default({})).get('status', {}).get('claimPropertySets') or [])
+        | selectattr('volumeMode', 'defined')
+        | selectattr('volumeMode', 'equalto', 'Block')
+        | map(attribute='accessModes')
+        | list
+        | flatten
+      }}
+
+- name: "LO-03 | Abort if storage class cannot provide RWX Block volumes"
+  when:
+    - not (_worker_dv_exists | bool)
+    - _worker_use_rwx | bool
+    - "'ReadWriteMany' not in _worker_sp_block_modes"
+  ansible.builtin.fail:
+    msg: >-
+      Cannot create {{ vm_name }} with accessMode ReadWriteMany: StorageProfile
+      '{{ _worker_res.storage_class }}' on the provider cluster does not list
+      RWX + Block, or could not be read (the consumer ServiceAccount needs the
+      cluster-scoped read access set up by operator/setup-provider-credentials.sh).
+      Fix the storage class or RBAC, or set
+      spec.consumer.workers.resources.accessMode to ReadWriteOnce.
+
+- name: "LO-03 | Derive eviction strategy for {{ vm_name }}"
+  ansible.builtin.set_fact:
+    _worker_eviction: "{{ {'evictionStrategy': 'LiveMigrate'} if (_worker_use_rwx | bool) else {} }}"
+
 - name: "LO-03 | Log VM creation plan"
   ansible.builtin.debug:
-    msg: "Creating VM {{ vm_name }} (index={{ vm_index_str }}, MAC={{ vm_mac }}, DV={{ vm_dv_name }})"
+    msg: >-
+      Creating VM {{ vm_name }} (index={{ vm_index_str }}, MAC={{ vm_mac }}, DV={{ vm_dv_name }},
+      {{ 'existing DV' if (_worker_dv_exists | bool) else 'new DV' }},
+      live-migratable={{ _worker_use_rwx | bool }})
 
 # ── Stale node cleanup ────────────────────────────────────────────────────────
 #
@@ -91,6 +176,7 @@
 # ── Build definitions as facts to avoid Ansible 2.9 'resources' key collision ─
 
 - name: "LO-03 | Build DataVolume definition for {{ vm_name }}"
+  when: not (_worker_dv_exists | bool)
   ansible.builtin.set_fact:
     _worker_dv_definition: >-
       {{
@@ -108,9 +194,9 @@
           },
           'spec': {
             'pvc': {
-              'accessModes': ['ReadWriteOnce'],
+              'accessModes': [_worker_res.access_mode],
               'resources': {'requests': {'storage': _worker_res.storage}},
-              'storageClassName': 'ocs-storagecluster-ceph-rbd-virtualization',
+              'storageClassName': _worker_res.storage_class,
               'volumeMode': 'Block'
             },
             'source': {'blank': {}}
@@ -119,6 +205,7 @@
       }}
 
 - name: "LO-03 | Create DataVolume for {{ vm_name }}"
+  when: not (_worker_dv_exists | bool)
   kubernetes.core.k8s:
     kubeconfig: "{{ hci_kubeconfig_file.path }}"
     state: present
@@ -152,7 +239,7 @@
                   'k8s.v1.cni.cncf.io/networks': '[{"name":"router-internal-network","interface":"internal"}]'
                 }
               },
-              'spec': {
+              'spec': ({
                 'domain': {
                   'cpu': {
                     'cores': _worker_res.cpu | int,
@@ -179,7 +266,7 @@
                 'volumes': [
                   {'dataVolume': {'name': vm_dv_name}, 'name': 'rootdisk'}
                 ]
-              }
+              } | combine(_worker_eviction))
             }
           }
         }

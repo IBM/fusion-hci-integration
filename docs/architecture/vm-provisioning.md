@@ -303,7 +303,7 @@ metadata:
 spec:
   pvc:
     accessModes:
-    - ReadWriteOnce
+    - ReadWriteMany          # consumer.workers.resources.accessMode (default)
     resources:
       requests:
         storage: 50Gi            # consumer.workers.resources.storage
@@ -318,6 +318,16 @@ The disk is created blank; RHCOS is written to it by the installer during
 
 **Storage class:** `ocs-storagecluster-ceph-rbd-virtualization` (Ceph RBD block
 storage optimised for virtualization) is used for all worker disks.
+
+**Access mode and live migration:** new disks are `ReadWriteMany` by default and
+the VM is created with `evictionStrategy: LiveMigrate`, so it migrates instead of
+blocking when its HCI node is drained. Before creating a new DataVolume the
+operator reads the storage class's `StorageProfile` and fails with a clear
+message if it does not list RWX + Block. Setting
+`workers.resources.accessMode: ReadWriteOnce` opts out (no live migration).
+A DataVolume that already exists keeps its access mode: it cannot be changed in
+place, so existing RWO workers stay RWO until they are replaced. The same
+applies to the gateway VM (`gateway.resources.accessMode`).
 
 ### Disk Layout
 

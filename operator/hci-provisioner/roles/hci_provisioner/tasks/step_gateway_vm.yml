@@ -37,6 +37,9 @@
       cpu:                   "{{ (infrastructure['gateway'].get('resources') or {}).get('cpu',                  2) | int }}"
       memory:                "{{ (infrastructure['gateway'].get('resources') or {}).get('memory',             '4Gi') }}"
       storage:               "{{ (infrastructure['gateway'].get('resources') or {}).get('storage',           '30Gi') }}"
+      # ReadWriteMany (default) → live-migratable VM; ReadWriteOnce → opt-out.
+      # Accept both key spellings: the runner's snake_case and the CR's camelCase.
+      access_mode:           "{{ (infrastructure['gateway'].get('resources') or {}).get('access_mode', (infrastructure['gateway'].get('resources') or {}).get('accessMode', 'ReadWriteMany')) }}"
       storage_class:         "{{ (infrastructure['gateway'].get('resources') or {}).get('storageClass',      'ocs-storagecluster-ceph-rbd-virtualization') }}"
       data_source_name:      "{{ (infrastructure['gateway'].get('resources') or {}).get('dataSourceName',    'centos-stream9') }}"
       data_source_namespace: "{{ (infrastructure['gateway'].get('resources') or {}).get('dataSourceNamespace', 'openshift-virtualization-os-images') }}"
@@ -232,12 +235,90 @@
     path: "{{ _gw_cloudinit_tmp.path }}"
     state: absent
 
+# ── Effective access mode ─────────────────────────────────────────────────────
+# A DataVolume spec is immutable once created (CDI rejects changes). If the
+# gateway DataVolume already exists (idempotent re-apply, or a gateway created
+# before RWX became the default), its access mode wins over the requested one:
+# re-applying a different mode would fail, and LiveMigrate on a non-RWX disk
+# would block node eviction. Only a new DataVolume gets the requested mode.
+
+- name: "BS-04 | Look up existing gateway DataVolume"
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _gw_kubeconfig_file.path }}"
+    api_version: cdi.kubevirt.io/v1beta1
+    kind: DataVolume
+    name: "{{ _gw_dv_name }}"
+    namespace: "{{ provider_access.namespace }}"
+  register: _gw_dv_existing
+
+- name: "BS-04 | Derive effective access mode"
+  ansible.builtin.set_fact:
+    _gw_dv_exists: "{{ _gw_dv_existing.resources | length > 0 }}"
+    _gw_use_rwx: >-
+      {{
+        'ReadWriteMany' in (_gw_dv_existing.resources | first).spec.pvc.accessModes
+        if _gw_dv_existing.resources | length > 0
+        else _gw_res.access_mode == 'ReadWriteMany'
+      }}
+
+# ── StorageProfile pre-check (RWX, new DataVolume only) ──────────────────────
+# Fail early with a clear message instead of a DataVolume stuck Pending because
+# the storage class cannot provide RWX Block volumes. StorageProfile is
+# cluster-scoped; the provisioner SA needs the ClusterRole created by
+# operator/setup-provider-credentials.sh.
+
+- name: "BS-04 | Read StorageProfile {{ _gw_res.storage_class }}"
+  when:
+    - not (_gw_dv_exists | bool)
+    - _gw_use_rwx | bool
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _gw_kubeconfig_file.path }}"
+    api_version: cdi.kubevirt.io/v1beta1
+    kind: StorageProfile
+    name: "{{ _gw_res.storage_class }}"
+  register: _gw_sp
+  ignore_errors: true
+
+- name: "BS-04 | Derive RWX Block support of {{ _gw_res.storage_class }}"
+  when:
+    - not (_gw_dv_exists | bool)
+    - _gw_use_rwx | bool
+  ansible.builtin.set_fact:
+    _gw_sp_block_modes: >-
+      {{
+        ((_gw_sp.resources | default([]) | first | default({})).get('status', {}).get('claimPropertySets') or [])
+        | selectattr('volumeMode', 'defined')
+        | selectattr('volumeMode', 'equalto', 'Block')
+        | map(attribute='accessModes')
+        | list
+        | flatten
+      }}
+
+- name: "BS-04 | Abort if storage class cannot provide RWX Block volumes"
+  when:
+    - not (_gw_dv_exists | bool)
+    - _gw_use_rwx | bool
+    - "'ReadWriteMany' not in _gw_sp_block_modes"
+  ansible.builtin.fail:
+    msg: >-
+      Cannot create the gateway VM with accessMode ReadWriteMany: StorageProfile
+      '{{ _gw_res.storage_class }}' on the provider cluster does not list
+      RWX + Block, or could not be read (the provisioner ServiceAccount needs the
+      cluster-scoped read access set up by operator/setup-provider-credentials.sh).
+      Fix the storage class or RBAC, or set
+      spec.provider.gateway.resources.accessMode to ReadWriteOnce.
+
+- name: "BS-04 | Derive eviction strategy"
+  ansible.builtin.set_fact:
+    _gw_eviction: "{{ {'evictionStrategy': 'LiveMigrate'} if (_gw_use_rwx | bool) else {} }}"
+
 # ── DataVolume ────────────────────────────────────────────────────────────────
 # Build the definition as a fact first to avoid Ansible 2.9's template engine
 # confusing the literal YAML key 'resources:' with the Ansible variable scope
 # when the definition is written inline.
 
 - name: "BS-04 | Build DataVolume definition"
+  when: not (_gw_dv_exists | bool)
   ansible.builtin.set_fact:
     _gw_dv_definition: >-
       {{
@@ -255,7 +336,7 @@
           },
           'spec': {
             'pvc': {
-              'accessModes': ['ReadWriteOnce'],
+              'accessModes': [_gw_res.access_mode],
               'resources': {'requests': {'storage': _gw_res.storage}},
               'storageClassName': _gw_res.storage_class,
               'volumeMode': 'Block'
@@ -270,6 +351,7 @@
       }}
 
 - name: "BS-04 | Apply DataVolume on HCI"
+  when: not (_gw_dv_exists | bool)
   kubernetes.core.k8s:
     kubeconfig: "{{ _gw_kubeconfig_file.path }}"
     state: present
@@ -306,7 +388,7 @@
                   'k8s.ovn.org/network-attachments': '[{"name":"router-external-network","interface":"external"},{"name":"router-internal-network","interface":"internal"}]'
                 }
               },
-              'spec': {
+              'spec': ({
                 'domain': {
                   'cpu': {
                     'cores': _gw_res.cpu | int,
@@ -337,7 +419,7 @@
                   {'dataVolume': {'name': _gw_dv_name}, 'name': 'rootdisk'},
                   {'cloudInitNoCloud': {'secretRef': {'name': _gw_cloudinit_secret}}, 'name': 'cloudinitdisk'}
                 ]
-              }
+              } | combine(_gw_eviction))
             }
           }
         }
