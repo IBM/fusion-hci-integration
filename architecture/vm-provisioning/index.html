@@ -25,7 +25,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -2544,7 +2544,7 @@ oc<span class="w"> </span>get<span class="w"> </span>mcp<span class="w"> </span>
 <span class="nt">spec</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">pvc</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">accessModes</span><span class="p">:</span>
-<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ReadWriteOnce</span>
+<span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ReadWriteMany</span><span class="w">          </span><span class="c1"># consumer.workers.resources.accessMode (default)</span>
 <span class="w">    </span><span class="nt">resources</span><span class="p">:</span>
 <span class="w">      </span><span class="nt">requests</span><span class="p">:</span>
 <span class="w">        </span><span class="nt">storage</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">50Gi</span><span class="w">            </span><span class="c1"># consumer.workers.resources.storage</span>
@@ -2557,6 +2557,15 @@ oc<span class="w"> </span>get<span class="w"> </span>mcp<span class="w"> </span>
 <a href="#phase-3-os-installation">Phase 3</a>.</p>
 <p><strong>Storage class:</strong> <code>ocs-storagecluster-ceph-rbd-virtualization</code> (Ceph RBD block
 storage optimised for virtualization) is used for all worker disks.</p>
+<p><strong>Access mode and live migration:</strong> new disks are <code>ReadWriteMany</code> by default and
+the VM is created with <code>evictionStrategy: LiveMigrate</code>, so it migrates instead of
+blocking when its HCI node is drained. Before creating a new DataVolume the
+operator reads the storage class's <code>StorageProfile</code> and fails with a clear
+message if it does not list RWX + Block. Setting
+<code>workers.resources.accessMode: ReadWriteOnce</code> opts out (no live migration).
+A DataVolume that already exists keeps its access mode: it cannot be changed in
+place, so existing RWO workers stay RWO until they are replaced. The same
+applies to the gateway VM (<code>gateway.resources.accessMode</code>).</p>
 <h3 id="disk-layout">Disk Layout<a class="headerlink" href="#disk-layout" title="Permanent link">&para;</a></h3>
 <p>The installer writes the standard RHCOS layout to the virtual disk (<code>/dev/vda</code>,
 50Gi by default). The operators do not define a custom partitioning.</p>
@@ -2908,7 +2917,7 @@ curl<span class="w"> </span>-k<span class="w"> </span>https://api.cluster.exampl
       <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.expand", "search.suggest", "search.highlight", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "0.2.0"}}</script>
     
     
-      <script src="../../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
     
   </body>
